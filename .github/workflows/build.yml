@@ -38,11 +38,17 @@ jobs:
           echo "screendump /tmp/shot.ppm" | socat - unix-connect:/tmp/mon
           sleep 2
           pnmtopng /tmp/shot.ppm > boot-screenshot.png
+          echo "sendkey meta_l-spc" | socat - unix-connect:/tmp/mon
+          sleep 4
+          echo "screendump /tmp/s9.ppm" | socat - unix-connect:/tmp/mon
+          sleep 2
+          pnmtopng /tmp/s9.ppm > launcher-screenshot.png
       - uses: actions/upload-artifact@v4
         with:
           name: boot-screenshots
           path: |
             boot-screenshot.png
+            launcher-screenshot.png
             splash-*.png
       - uses: actions/upload-artifact@v4
         with:

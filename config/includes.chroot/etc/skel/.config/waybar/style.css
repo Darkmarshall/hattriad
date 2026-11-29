@@ -62,3 +62,5 @@ window#waybar.dock {
 #custom-settings { background: #4B5069; }
 #taskbar button { background: rgba(255, 255, 255, 0.10); }
 #taskbar button.active { background: #8B7BFF; }
+
+#taskbar button { padding: 11px; }
