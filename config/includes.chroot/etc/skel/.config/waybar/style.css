@@ -36,6 +36,29 @@ window#waybar {
 #battery.warning { color: #FFD84D; }
 #battery.critical { color: #FF6B9A; }
 
-.modules-right { margin-right: 14px; }
+window#waybar.top .modules-right { margin-right: 14px; }
 
 #custom-mic.active { color: #FF5C7A; }
+
+window#waybar.dock {
+  background: rgba(20, 17, 66, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 22px;
+}
+
+#custom-apps, #custom-files, #custom-terminal, #custom-browser,
+#custom-settings, #custom-power, #taskbar button {
+  min-width: 48px;
+  min-height: 48px;
+  margin: 5px 7px;
+  padding: 0;
+  border-radius: 14px;
+  font-size: 20px;
+}
+
+#custom-files { background: #3B82F6; }
+#custom-terminal { background: #262845; }
+#custom-browser { background: #2563EB; }
+#custom-settings { background: #4B5069; }
+#taskbar button { background: rgba(255, 255, 255, 0.10); }
+#taskbar button.active { background: #8B7BFF; }

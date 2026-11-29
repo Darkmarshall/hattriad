@@ -1,47 +1,133 @@
-{
-  "layer": "top",
-  "position": "top",
-  "height": 40,
-  "spacing": 0,
-  "modules-left": ["custom/brand"],
-  "modules-center": ["clock"],
-  "modules-right": ["custom/search", "custom/mic", "pulseaudio", "bluetooth", "network", "battery"],
-
-  "custom/brand": { "format": "HatTriad", "tooltip": false },
-
-  "clock": {
-    "format": "{:%a %d %b  ·  %H:%M}",
-    "tooltip-format": "{:%A, %d %B %Y}"
+[
+  {
+    "layer": "top",
+    "position": "top",
+    "height": 40,
+    "spacing": 0,
+    "modules-left": [
+      "custom/brand"
+    ],
+    "modules-center": [
+      "clock"
+    ],
+    "modules-right": [
+      "custom/search",
+      "custom/mic",
+      "pulseaudio",
+      "bluetooth",
+      "network",
+      "battery"
+    ],
+    "custom/brand": {
+      "format": "HatTriad",
+      "tooltip": false
+    },
+    "clock": {
+      "format": "{:%a %d %b  \u00b7  %H:%M}",
+      "tooltip-format": "{:%A, %d %B %Y}"
+    },
+    "custom/search": {
+      "format": "\uf002",
+      "tooltip": false
+    },
+    "custom/mic": {
+      "exec": "hattriad-mic",
+      "return-type": "json",
+      "interval": 2
+    },
+    "pulseaudio": {
+      "format": "{icon} {volume}%",
+      "format-muted": "\uf026",
+      "format-icons": {
+        "default": [
+          "\uf027",
+          "\uf028"
+        ]
+      },
+      "tooltip": false
+    },
+    "bluetooth": {
+      "format": "\uf293",
+      "format-disabled": "",
+      "format-no-controller": "",
+      "tooltip-format": "Bluetooth: {status}"
+    },
+    "network": {
+      "format-wifi": "\uf1eb {signalStrength}%",
+      "format-ethernet": "\uf0ac",
+      "format-disconnected": "\uf071",
+      "tooltip-format": "{ifname}  {ipaddr}"
+    },
+    "battery": {
+      "format": "{icon} {capacity}%",
+      "format-icons": [
+        "\uf244",
+        "\uf243",
+        "\uf242",
+        "\uf241",
+        "\uf240"
+      ],
+      "states": {
+        "warning": 20,
+        "critical": 10
+      }
+    },
+    "name": "top"
   },
-
-  "custom/search": { "format": "\uf002", "tooltip": false },
-
-  "custom/mic": { "exec": "hattriad-mic", "return-type": "json", "interval": 2 },
-
-  "pulseaudio": {
-    "format": "{icon} {volume}%",
-    "format-muted": "\uf026",
-    "format-icons": { "default": ["\uf027", "\uf028"] },
-    "tooltip": false
-  },
-
-  "bluetooth": {
-    "format": "\uf293",
-    "format-disabled": "",
-    "format-no-controller": "",
-    "tooltip-format": "Bluetooth: {status}"
-  },
-
-  "network": {
-    "format-wifi": "\uf1eb {signalStrength}%",
-    "format-ethernet": "\uf0ac",
-    "format-disconnected": "\uf071",
-    "tooltip-format": "{ifname}  {ipaddr}"
-  },
-
-  "battery": {
-    "format": "{icon} {capacity}%",
-    "format-icons": ["\uf244", "\uf243", "\uf242", "\uf241", "\uf240"],
-    "states": { "warning": 20, "critical": 10 }
+  {
+    "name": "dock",
+    "layer": "top",
+    "position": "left",
+    "width": 64,
+    "margin": "56 0 84 16",
+    "exclusive": false,
+    "spacing": 6,
+    "modules-left": [
+      "custom/apps",
+      "custom/files",
+      "custom/terminal",
+      "custom/browser",
+      "wlr/taskbar"
+    ],
+    "modules-right": [
+      "custom/settings",
+      "custom/power"
+    ],
+    "custom/apps": {
+      "format": "\uf00a",
+      "tooltip": false,
+      "on-click": "fuzzel"
+    },
+    "custom/files": {
+      "format": "\uf07b",
+      "tooltip": false,
+      "on-click": "pcmanfm"
+    },
+    "custom/terminal": {
+      "format": "\uf120",
+      "tooltip": false,
+      "on-click": "foot"
+    },
+    "custom/browser": {
+      "format": "\uf0ac",
+      "tooltip": false,
+      "on-click": "firefox-esr"
+    },
+    "wlr/taskbar": {
+      "format": "{icon}",
+      "icon-size": 24,
+      "tooltip-format": "{title}",
+      "on-click": "activate",
+      "on-click-middle": "close"
+    },
+    "custom/settings": {
+      "format": "\uf013",
+      "tooltip": false
+    },
+    "custom/power": {
+      "format": "\uf011",
+      "tooltip": false,
+      "on-click": "labwc --exit"
+    }
   }
-}
+]
