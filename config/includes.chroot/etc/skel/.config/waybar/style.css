@@ -22,6 +22,7 @@ window#waybar {
 }
 
 #custom-search,
+#custom-mic,
 #pulseaudio,
 #bluetooth,
 #network,
@@ -36,3 +37,5 @@ window#waybar {
 #battery.critical { color: #FF6B9A; }
 
 .modules-right { margin-right: 14px; }
+
+#custom-mic.active { color: #FF5C7A; }

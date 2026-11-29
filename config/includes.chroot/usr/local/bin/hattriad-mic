@@ -1,0 +1,5 @@
+#!/bin/sh
+# Prints a mic icon only while some app is recording from a microphone.
+if [ "$(pactl list short source-outputs 2>/dev/null | wc -l)" -gt 0 ]; then
+  printf '%s\n' '{"text": "\uf130", "class": "active", "tooltip": "Microphone in use"}'
+fi
