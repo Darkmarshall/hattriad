@@ -36,6 +36,7 @@ jobs:
           lb build
           md5sum config/includes.binary/isolinux/splash.png binary/isolinux/splash.png || true
           ls -lh live-image-amd64.hybrid.iso
+          chroot chroot dpkg-query -Wf '${Installed-Size}\t${Package}\n' | sort -rn | head -25 || true
       - name: Boot test and screenshots
         continue-on-error: true
         run: |
