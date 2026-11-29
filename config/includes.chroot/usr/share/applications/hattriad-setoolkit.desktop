@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Social-Engineer Toolkit
+Comment=Finishes setup on first use, then starts SET
+Exec=foot sh -c "hattriad-tools setoolkit && sudo setoolkit; read x"
+Terminal=false
+Categories=Network;Security;

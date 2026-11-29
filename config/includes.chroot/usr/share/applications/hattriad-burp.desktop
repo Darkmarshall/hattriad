@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Burp Suite (setup)
+Comment=Opens PortSwigger's site, or installs the installer you downloaded
+Exec=foot sh -c "hattriad-tools burp; echo; read x"
+Terminal=false
+Categories=Network;Security;

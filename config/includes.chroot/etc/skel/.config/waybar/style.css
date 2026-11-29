@@ -64,3 +64,5 @@ window#waybar.dock {
 #taskbar button.active { background: #8B7BFF; }
 
 #taskbar button { padding: 11px; }
+
+#taskbar button { min-width: 26px; min-height: 26px; padding: 11px; }

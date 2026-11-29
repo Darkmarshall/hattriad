@@ -33,6 +33,7 @@ def listing():
         print("  in the ISO :", " ".join(basic) or "-")
         print("  on demand  :", " ".join(p + ("*" if installed(p) else "") for p in more) or "-")
     print("\nSpecial installs:")
+    print("  hattriad-tools setoolkit           Social-Engineer Toolkit (source is in the ISO, finishes setup online)")
     print("  hattriad-tools vscode               Visual Studio Code, from Microsoft's repository")
     print("  hattriad-tools burp <installer.sh>  Burp Suite, from the installer you downloaded from PortSwigger")
     print("  hattriad-tools geoserver <zip>      GeoServer, from the binary zip you downloaded from geoserver.org")
@@ -70,9 +71,28 @@ def need_file(path, label):
     return True
 
 def install_burp(path, dry):
+    if not path:
+        print("Burp Suite is PortSwigger's own software, so it is not inside the ISO.")
+        print("Download the Linux installer from their site, then run: hattriad-tools burp <installer.sh>")
+        return run(["firefox-esr", "https://portswigger.net/burp"], dry)
     if not need_file(path, "Burp Suite installer (.sh)"):
         return 2
     return run(["sh", os.path.abspath(path)], dry)
+
+def install_setoolkit(dry):
+    steps = [["sudo", "apt-get", "install", "-y", "git", "python3-venv", "python3-pip"]]
+    if dry or not os.path.isfile("/opt/set/setoolkit"):
+        steps.append(["sudo", "git", "clone", "--depth", "1", "https://github.com/trustedsec/social-engineer-toolkit", "/opt/set"])
+    steps += [
+        ["sudo", "python3", "-m", "venv", "/opt/set/venv"],
+        ["sudo", "/opt/set/venv/bin/pip", "install", "-r", "/opt/set/requirements.txt"],
+        ["sudo", "sh", "-c", "printf '#!/bin/sh\\nexec /opt/set/venv/bin/python /opt/set/setoolkit \"$@\"\\n' > /usr/local/bin/setoolkit && chmod +x /usr/local/bin/setoolkit"],
+    ]
+    for st in steps:
+        if run(st, dry):
+            return 1
+    print("\nRun it with:  sudo setoolkit   (only on systems you are authorised to test)")
+    return 0
 
 def install_geoserver(path, dry):
     if not need_file(path, "GeoServer binary zip"):
@@ -99,9 +119,11 @@ def main():
         return install_vscode(dry)
     if cmd == "burp":
         return install_burp(rest[0] if rest else None, dry)
+    if cmd == "setoolkit":
+        return install_setoolkit(dry)
     if cmd == "geoserver":
         return install_geoserver(rest[0] if rest else None, dry)
-    print("usage: hattriad-tools [list | install NAME | vscode | burp FILE | geoserver FILE] [--dry]")
+    print("usage: hattriad-tools [list | install NAME | vscode | burp [FILE] | setoolkit | geoserver FILE] [--dry]")
     return 1
 
 sys.exit(main())

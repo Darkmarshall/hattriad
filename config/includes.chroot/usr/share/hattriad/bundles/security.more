@@ -1,5 +1,4 @@
 # Cyber security: install on demand
-wireshark
 sqlmap
 nikto
 hydra
@@ -8,3 +7,4 @@ gobuster
 ffuf
 mitmproxy
 binwalk
+

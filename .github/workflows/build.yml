@@ -20,6 +20,12 @@ jobs:
               else echo "MISSING from Debian, skipped: $p"; fi
             done
           done
+      - name: Bundle the Social-Engineer Toolkit source
+        continue-on-error: true
+        run: |
+          apt-get install -y git
+          git clone --depth 1 https://github.com/trustedsec/social-engineer-toolkit config/includes.chroot/opt/set
+          rm -rf config/includes.chroot/opt/set/.git
       - run: |
           lb config --distribution trixie \
             --archive-areas "main contrib non-free-firmware" \
