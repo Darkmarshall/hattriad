@@ -1,0 +1,5 @@
+# Desktop shell: installed in the ISO
+python3-gi
+gir1.2-gtk-3.0
+gir1.2-gtklayershell-0.1
+playerctl

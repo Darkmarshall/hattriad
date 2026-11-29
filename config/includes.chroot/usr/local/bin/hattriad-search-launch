@@ -1,0 +1,4 @@
+#!/bin/sh
+# Opens the HatTriad search window. If it fails, show the error inside the simple launcher instead.
+hattriad-search 2>/tmp/hattriad-search.log && exit 0
+fuzzel --prompt "ERR: $(tail -n 1 /tmp/hattriad-search.log | cut -c1-100) "

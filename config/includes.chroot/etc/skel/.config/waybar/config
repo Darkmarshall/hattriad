@@ -28,7 +28,8 @@
     },
     "custom/search": {
       "format": "\uf002",
-      "tooltip": false
+      "tooltip": false,
+      "on-click": "hattriad-search-launch"
     },
     "custom/mic": {
       "exec": "hattriad-mic",
@@ -96,7 +97,7 @@
     "custom/apps": {
       "format": "\uf00a",
       "tooltip": false,
-      "on-click": "fuzzel"
+      "on-click": "hattriad-search-launch"
     },
     "custom/files": {
       "format": "\uf07b",

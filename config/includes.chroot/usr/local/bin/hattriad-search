@@ -1,0 +1,345 @@
+#!/usr/bin/env python3
+"""HatTriad quick search: Super+Space opens it, Esc or Super+Space again closes it."""
+import json, os, signal, subprocess, sys, time
+
+DATA = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), "hattriad")
+USAGE = os.path.join(DATA, "usage.json")
+PIDFILE = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "hattriad-search.pid")
+FALLBACK = ["foot", "pcmanfm", "firefox", "mousepad"]      # shown until you have a launch history
+
+# ---------- logic (no GTK, so it can be tested anywhere) ----------
+def load_usage():
+    try:
+        with open(USAGE) as f:
+            u = json.load(f)
+        return {"counts": dict(u.get("counts", {})), "recent": list(u.get("recent", []))}
+    except (OSError, ValueError):
+        return {"counts": {}, "recent": []}
+
+def record_launch(app_id):
+    u = load_usage()
+    u["counts"][app_id] = u["counts"].get(app_id, 0) + 1
+    u["recent"] = [app_id] + [a for a in u["recent"] if a != app_id]
+    u["recent"] = u["recent"][:10]
+    os.makedirs(DATA, exist_ok=True)
+    with open(USAGE, "w") as f:
+        json.dump(u, f)
+
+def rank(query, apps, limit=6):
+    q = query.strip().lower()
+    if not q:
+        return []
+    scored = []
+    for a in apps:
+        name = a["name"].lower()
+        if name.startswith(q):
+            s = 0
+        elif any(w.startswith(q) for w in name.split()):
+            s = 1
+        elif q in name:
+            s = 2
+        elif q in a["extra"].lower():
+            s = 3
+        else:
+            continue
+        scored.append((s, name, a))
+    scored.sort(key=lambda t: (t[0], t[1]))
+    return [a for _, _, a in scored[:limit]]
+
+def frequent(apps, usage, n=7):
+    by_id = {a["id"]: a for a in apps}
+    ids = sorted(usage["counts"], key=lambda i: -usage["counts"][i])
+    out = [by_id[i] for i in ids if i in by_id][:n]
+    if len(out) < n:
+        for q in FALLBACK:
+            for a in rank(q, apps, 1):
+                if a not in out and len(out) < n:
+                    out.append(a)
+    return out
+
+def recent(apps, usage, n=2):
+    by_id = {a["id"]: a for a in apps}
+    return [by_id[i] for i in usage["recent"] if i in by_id][:n]
+
+def claim_instance():
+    """Return False if a search window was already open (it is asked to close: that is the toggle)."""
+    try:
+        pid = int(open(PIDFILE).read().strip())
+        with open("/proc/%d/cmdline" % pid, "rb") as f:
+            if b"hattriad-search" in f.read():
+                os.kill(pid, signal.SIGTERM)
+                return False
+    except (OSError, ValueError):
+        pass
+    with open(PIDFILE, "w") as f:
+        f.write(str(os.getpid()))
+    return True
+
+def release_instance():
+    try:
+        if int(open(PIDFILE).read().strip()) == os.getpid():
+            os.remove(PIDFILE)
+    except (OSError, ValueError):
+        pass
+
+# ---------- the window ----------
+CSS = b"""
+window { background: rgba(6, 6, 24, 0.62); }
+.panel { background: rgba(20, 17, 66, 0.80); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 22px; padding: 16px; }
+.dock { background: rgba(20, 17, 66, 0.80); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 26px; padding: 10px 20px; }
+.h { color: #B8B5DE; font-size: 11px; letter-spacing: 1px; }
+.ring { border: 3px solid rgba(79, 209, 255, 0.4); border-top-color: #4DA3FF; border-radius: 75px; background: rgba(255, 255, 255, 0.06); color: #EDEBFF; }
+.search { background: rgba(255, 255, 255, 0.08); color: #EDEBFF; border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 14px; padding: 10px 14px; min-height: 30px; font-size: 16px; }
+label { color: #EDEBFF; }
+list, row { background: transparent; }
+row { padding: 6px 8px; border-radius: 10px; }
+row:selected { background: rgba(139, 123, 255, 0.35); }
+button { background: rgba(255, 255, 255, 0.07); border: none; border-radius: 16px; color: #EDEBFF; padding: 8px; }
+button:hover { background: rgba(139, 123, 255, 0.35); }
+.card { background: rgba(255, 255, 255, 0.08); border-radius: 14px; padding: 12px; }
+.muted { color: #B8B5DE; font-size: 12px; }
+"""
+
+def run_ui():
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gdk, Gio, GLib, Gtk
+    try:
+        gi.require_version("GtkLayerShell", "0.1")
+        from gi.repository import GtkLayerShell
+    except (ValueError, ImportError):
+        GtkLayerShell = None
+
+    apps, seen = [], set()
+    for a in Gio.AppInfo.get_all():
+        if not a.should_show() or a.get_name() in seen:
+            continue
+        seen.add(a.get_name())
+        extra = " ".join(filter(None, [a.get_generic_name(), a.get_description(), a.get_executable(), a.get_id()]))
+        apps.append({"id": a.get_id(), "name": a.get_name(), "extra": extra, "obj": a})
+    usage = load_usage()
+
+    def quit_now(*_):
+        Gtk.main_quit()
+        return False
+
+    def launch(rec):
+        if "cmd" in rec:
+            subprocess.Popen(["sh", "-c", rec["cmd"]], start_new_session=True,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        else:
+            try:
+                rec["obj"].launch([], None)
+            except GLib.Error as e:
+                print("launch failed:", e.message, file=sys.stderr)
+                return
+            record_launch(rec["id"])
+        Gtk.main_quit()
+
+    def heading(text):
+        l = Gtk.Label(label=text, xalign=0)
+        l.get_style_context().add_class("h")
+        return l
+
+    def icon_of(rec, size):
+        if "obj" in rec:
+            img = Gtk.Image.new_from_gicon(rec["obj"].get_icon(), Gtk.IconSize.DND)
+        else:
+            img = Gtk.Image.new_from_icon_name("utilities-terminal", Gtk.IconSize.DND)
+        img.set_pixel_size(size)
+        return img
+
+    def app_button(rec, size, vertical=True):
+        b = Gtk.Button()
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL if vertical else Gtk.Orientation.HORIZONTAL, spacing=6)
+        box.pack_start(icon_of(rec, size), False, False, 0)
+        lab = Gtk.Label(label=rec["name"])
+        lab.set_ellipsize(3)
+        lab.set_max_width_chars(12)
+        box.pack_start(lab, False, False, 0)
+        b.add(box)
+        b.connect("clicked", lambda _b, r=rec: launch(r))
+        return b
+
+    def panel(width):
+        p = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        p.get_style_context().add_class("panel")
+        p.set_size_request(width, 470)
+        return p
+
+    # ----- left: last two apps -----
+    left = panel(280)
+    left.pack_start(heading("RECENT"), False, False, 0)
+    last = recent(apps, usage, 2)
+    if last:
+        for rec in last:
+            c = app_button(rec, 64)
+            c.set_size_request(-1, 150)
+            left.pack_start(c, False, False, 0)
+    else:
+        left.pack_start(Gtk.Label(label="Apps you open will show up here.", xalign=0, wrap=True), False, False, 0)
+
+    # ----- centre: ring, search box, results -----
+    centre = panel(400)
+    ring = Gtk.Box()
+    ring.get_style_context().add_class("ring")
+    ring.set_size_request(150, 150)
+    ring.set_halign(Gtk.Align.CENTER)
+    glass = Gtk.Image.new_from_icon_name("system-search-symbolic", Gtk.IconSize.DIALOG)
+    glass.set_pixel_size(56)
+    glass.set_hexpand(True)
+    glass.set_vexpand(True)
+    ring.pack_start(glass, True, True, 0)
+    centre.pack_start(ring, False, False, 10)
+    centre.pack_start(heading("SEARCH APPS, FILES, COMMANDS"), False, False, 0)
+    entry = Gtk.SearchEntry()
+    entry.set_placeholder_text("Type to search")
+    entry.get_style_context().add_class("search")
+    centre.pack_start(entry, False, False, 0)
+    results_head = heading("SUGGESTED")
+    centre.pack_start(results_head, False, False, 6)
+    results = Gtk.ListBox()
+    results.set_selection_mode(Gtk.SelectionMode.BROWSE)
+    centre.pack_start(results, False, False, 0)
+
+    def row_for(rec, label=None):
+        r = Gtk.ListBoxRow()
+        box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=12)
+        box.pack_start(icon_of(rec, 24), False, False, 0)
+        box.pack_start(Gtk.Label(label=label or rec["name"], xalign=0), True, True, 0)
+        r.add(box)
+        r.rec = rec
+        return r
+
+    def refill(*_):
+        for c in results.get_children():
+            results.remove(c)
+        text = entry.get_text()
+        if text.strip():
+            results_head.set_text("RESULTS")
+            hits = rank(text, apps)
+            for rec in hits:
+                results.add(row_for(rec))
+            results.add(row_for({"cmd": text.strip()}, "Run: " + text.strip()))
+        else:
+            results_head.set_text("SUGGESTED")
+            for rec in frequent(apps, usage, 3):
+                results.add(row_for(rec))
+        results.show_all()
+        first = results.get_row_at_index(0)
+        if first:
+            results.select_row(first)
+
+    def activate(*_):
+        row = results.get_selected_row()
+        if row is not None:
+            launch(row.rec)
+
+    entry.connect("search-changed", refill)
+    entry.connect("activate", activate)
+    results.connect("row-activated", lambda _l, r: launch(r.rec))
+
+    # ----- right: recent files and now playing -----
+    right = panel(280)
+    right.pack_start(heading("WIDGETS"), False, False, 0)
+    files = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    files.get_style_context().add_class("card")
+    files.pack_start(heading("Recent files"), False, False, 0)
+    try:
+        items = sorted(Gtk.RecentManager.get_default().get_items(), key=lambda i: i.get_modified(), reverse=True)[:4]
+    except Exception:
+        items = []
+    if items:
+        for it in items:
+            b = Gtk.Button(label=it.get_display_name())
+            b.get_child().set_xalign(0)
+            b.get_child().set_ellipsize(3)
+            b.connect("clicked", lambda _b, u=it.get_uri(): (Gio.AppInfo.launch_default_for_uri(u, None), Gtk.main_quit()))
+            files.pack_start(b, False, False, 0)
+    else:
+        files.pack_start(Gtk.Label(label="No recent files yet.", xalign=0), False, False, 0)
+    right.pack_start(files, False, False, 0)
+    play = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+    play.get_style_context().add_class("card")
+    play.pack_start(heading("Now playing"), False, False, 0)
+    try:
+        now = subprocess.run(["playerctl", "metadata", "--format", "{{artist}} - {{title}}"],
+                             capture_output=True, text=True, timeout=1)
+        track = now.stdout.strip() if now.returncode == 0 and now.stdout.strip() else "Nothing playing"
+    except Exception:
+        track = "Nothing playing"
+    play.pack_start(Gtk.Label(label=track, xalign=0, wrap=True), False, False, 0)
+    right.pack_start(play, False, False, 0)
+
+    # ----- bottom: frequent and suggested -----
+    dock = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
+    dock.get_style_context().add_class("dock")
+    dock.set_halign(Gtk.Align.CENTER)
+    for rec in frequent(apps, usage, 7):
+        dock.pack_start(app_button(rec, 40), False, False, 0)
+
+    # ----- assemble -----
+    panels = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
+    for p in (left, centre, right):
+        panels.pack_start(p, False, False, 0)
+    outer = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+    outer.set_halign(Gtk.Align.CENTER)
+    outer.set_valign(Gtk.Align.CENTER)
+    outer.pack_start(panels, False, False, 0)
+    outer.pack_start(heading("FREQUENT & SUGGESTED"), False, False, 0)
+    outer.pack_start(dock, False, False, 0)
+
+    win = Gtk.Window()
+    win.set_title("HatTriad search")
+    win.set_app_paintable(True)
+    visual = win.get_screen().get_rgba_visual()
+    if visual is not None:
+        win.set_visual(visual)
+    win.add(outer)
+    css = Gtk.CssProvider()
+    css.load_from_data(CSS)
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    if GtkLayerShell is not None:
+        GtkLayerShell.init_for_window(win)
+        GtkLayerShell.set_namespace(win, "hattriad-search")
+        GtkLayerShell.set_layer(win, GtkLayerShell.Layer.OVERLAY)
+        for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM, GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT):
+            GtkLayerShell.set_anchor(win, edge, True)
+        GtkLayerShell.set_exclusive_zone(win, -1)
+        GtkLayerShell.set_keyboard_mode(win, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+    else:
+        win.fullscreen()
+
+    def on_key(_w, ev):
+        if ev.keyval == Gdk.KEY_Escape:
+            Gtk.main_quit()
+            return True
+        if ev.keyval in (Gdk.KEY_Down, Gdk.KEY_Up):
+            cur = results.get_selected_row()
+            i = (cur.get_index() if cur else -1) + (1 if ev.keyval == Gdk.KEY_Down else -1)
+            nxt = results.get_row_at_index(i)
+            if nxt:
+                results.select_row(nxt)
+            return True
+        return False
+
+    win.connect("key-press-event", on_key)
+    win.connect("destroy", quit_now)
+    GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGTERM, quit_now)
+    refill()
+    win.show_all()
+    entry.grab_focus()
+    Gtk.main()
+
+def main():
+    if not claim_instance():
+        return 0
+    try:
+        run_ui()
+    finally:
+        release_instance()
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -3,7 +3,7 @@
   <keyboard>
     <default />
     <keybind key="W-space">
-      <action name="Execute" command="fuzzel" />
+      <action name="Execute" command="hattriad-search-launch" />
     </keybind>
   </keyboard>
 </labwc_config>

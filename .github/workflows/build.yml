@@ -56,7 +56,7 @@ jobs:
           sleep 2
           pnmtopng /tmp/shot.ppm > boot-screenshot.png
           echo "sendkey meta_l-spc" | socat - unix-connect:/tmp/mon
-          sleep 4
+          sleep 9
           echo "screendump /tmp/s9.ppm" | socat - unix-connect:/tmp/mon
           sleep 2
           pnmtopng /tmp/s9.ppm > launcher-screenshot.png
