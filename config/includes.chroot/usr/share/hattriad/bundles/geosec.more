@@ -1,0 +1,5 @@
+# Geospatial security: install on demand
+python3-geopy
+gpsd
+gpsd-clients
+kismet

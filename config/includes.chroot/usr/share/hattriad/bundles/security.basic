@@ -1,0 +1,9 @@
+# Cyber security: installed in the ISO
+nmap
+netcat-openbsd
+tcpdump
+tshark
+dnsutils
+whois
+openssl
+openssh-client

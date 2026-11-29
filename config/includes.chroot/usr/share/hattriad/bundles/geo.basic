@@ -1,0 +1,5 @@
+# Geospatial: installed in the ISO
+gdal-bin
+proj-bin
+python3-pyproj
+spatialite-bin

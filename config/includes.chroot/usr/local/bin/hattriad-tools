@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+import os, subprocess, sys
+
+BUNDLES = os.environ.get("HATTRIAD_BUNDLES", "/usr/share/hattriad/bundles")
+TITLES = {"dev": "Development", "security": "Cyber security", "geo": "Geospatial", "geosec": "Geospatial security"}
+DEVNULL = subprocess.DEVNULL
+
+def read(name):
+    path = os.path.join(BUNDLES, name)
+    if not os.path.isfile(path):
+        return []
+    out = []
+    for line in open(path):
+        line = line.split("#")[0].strip()
+        if line:
+            out += line.split()
+    return out
+
+def have_package(pkg):
+    return subprocess.run(["apt-cache", "show", pkg], stdout=DEVNULL, stderr=DEVNULL).returncode == 0
+
+def installed(pkg):
+    return subprocess.run(["dpkg", "-s", pkg], stdout=DEVNULL, stderr=DEVNULL).returncode == 0
+
+def run(cmd, dry):
+    print("$", " ".join(cmd))
+    return 0 if dry else subprocess.run(cmd).returncode
+
+def listing():
+    for key, title in TITLES.items():
+        basic, more = read(key + ".basic"), read(key + ".more")
+        print(f"\n{title}  (hattriad-tools install {key})")
+        print("  in the ISO :", " ".join(basic) or "-")
+        print("  on demand  :", " ".join(p + ("*" if installed(p) else "") for p in more) or "-")
+    print("\nSpecial installs:")
+    print("  hattriad-tools vscode               Visual Studio Code, from Microsoft's repository")
+    print("  hattriad-tools burp <installer.sh>  Burp Suite, from the installer you downloaded from PortSwigger")
+    print("  hattriad-tools geoserver <zip>      GeoServer, from the binary zip you downloaded from geoserver.org")
+    print("\n* = already installed")
+
+def install_bundle(key, dry):
+    pkgs = read(key + ".more")
+    if not pkgs:
+        print("[hattriad-tools] unknown bundle:", key); return 2
+    if not dry:
+        found = [p for p in pkgs if have_package(p)]
+        for p in pkgs:
+            if p not in found:
+                print("[hattriad-tools] not in this system's package sources, skipped:", p)
+        pkgs = found
+    if not pkgs:
+        print("[hattriad-tools] nothing to install"); return 1
+    return run(["sudo", "apt-get", "install", "-y"] + pkgs, dry)
+
+def install_vscode(dry):
+    steps = [
+        ["sudo", "sh", "-c", "wget -qO- https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > /usr/share/keyrings/microsoft.gpg"],
+        ["sudo", "sh", "-c", "echo 'deb [arch=amd64 signed-by=/usr/share/keyrings/microsoft.gpg] https://packages.microsoft.com/repos/code stable main' > /etc/apt/sources.list.d/vscode.list"],
+        ["sudo", "apt-get", "update"],
+        ["sudo", "apt-get", "install", "-y", "code"],
+    ]
+    for s in steps:
+        if run(s, dry):
+            return 1
+    return 0
+
+def need_file(path, label):
+    if not path or not os.path.isfile(path):
+        print(f"[hattriad-tools] give the path of the {label} you downloaded"); return False
+    return True
+
+def install_burp(path, dry):
+    if not need_file(path, "Burp Suite installer (.sh)"):
+        return 2
+    return run(["sh", os.path.abspath(path)], dry)
+
+def install_geoserver(path, dry):
+    if not need_file(path, "GeoServer binary zip"):
+        return 2
+    for cmd in (["sudo", "apt-get", "install", "-y", "default-jre", "unzip"],
+                ["sudo", "mkdir", "-p", "/opt/geoserver"],
+                ["sudo", "unzip", "-oq", os.path.abspath(path), "-d", "/opt/geoserver"]):
+        if run(cmd, dry):
+            return 1
+    print("\nStart it with:  GEOSERVER_HOME=/opt/geoserver sh /opt/geoserver/bin/startup.sh")
+    print("Then open http://localhost:8080/geoserver  and CHANGE the default admin password.")
+    return 0
+
+def main():
+    args = sys.argv[1:]
+    dry = "--dry" in args
+    args = [a for a in args if a != "--dry"]
+    if not args or args[0] in ("list", "-h", "--help"):
+        listing(); return 0
+    cmd, rest = args[0], args[1:]
+    if cmd == "install" and rest:
+        return install_bundle(rest[0], dry)
+    if cmd == "vscode":
+        return install_vscode(dry)
+    if cmd == "burp":
+        return install_burp(rest[0] if rest else None, dry)
+    if cmd == "geoserver":
+        return install_geoserver(rest[0] if rest else None, dry)
+    print("usage: hattriad-tools [list | install NAME | vscode | burp FILE | geoserver FILE] [--dry]")
+    return 1
+
+sys.exit(main())

@@ -11,6 +11,15 @@ jobs:
       - run: apt-get update && apt-get install -y live-build qemu-system-x86 socat netpbm python3-pil fonts-dejavu-core
       - name: Generate splash frames
         run: python3 branding/make-splash.py config/includes.chroot/usr/share/plymouth/themes/hattriad
+      - name: Add the basic tools (skips names Debian does not have)
+        run: |
+          : > config/package-lists/hattriad-basic.list.chroot
+          for f in config/includes.chroot/usr/share/hattriad/bundles/*.basic; do
+            for p in $(grep -v '^#' "$f"); do
+              if apt-cache show "$p" >/dev/null 2>&1; then echo "$p" >> config/package-lists/hattriad-basic.list.chroot
+              else echo "MISSING from Debian, skipped: $p"; fi
+            done
+          done
       - run: |
           lb config --distribution trixie \
             --archive-areas "main contrib non-free-firmware" \
@@ -20,6 +29,7 @@ jobs:
           python3 branding/make-bootsplash.py config/includes.binary/isolinux/splash.png
           lb build
           md5sum config/includes.binary/isolinux/splash.png binary/isolinux/splash.png || true
+          ls -lh live-image-amd64.hybrid.iso
       - name: Boot test and screenshots
         continue-on-error: true
         run: |

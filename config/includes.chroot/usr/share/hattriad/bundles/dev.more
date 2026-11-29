@@ -1,0 +1,11 @@
+# Development: install on demand
+default-jdk
+nodejs
+npm
+golang
+cargo
+cmake
+gdb
+shellcheck
+git-lfs
+podman

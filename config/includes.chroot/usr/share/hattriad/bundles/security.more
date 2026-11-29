@@ -1,0 +1,10 @@
+# Cyber security: install on demand
+wireshark
+sqlmap
+nikto
+hydra
+john
+gobuster
+ffuf
+mitmproxy
+binwalk

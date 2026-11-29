@@ -1,0 +1,10 @@
+# Geospatial: install on demand
+qgis
+grass
+python3-gdal
+python3-geopandas
+python3-shapely
+python3-rasterio
+postgresql
+postgis
+osmium-tool

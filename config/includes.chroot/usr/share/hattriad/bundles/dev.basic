@@ -1,0 +1,11 @@
+# Development: installed in the ISO
+git
+curl
+wget
+jq
+gnupg
+unzip
+build-essential
+python3-venv
+python3-pip
+sqlite3
