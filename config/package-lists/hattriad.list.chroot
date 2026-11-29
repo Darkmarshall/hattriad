@@ -15,3 +15,8 @@ mousepad
 plymouth
 waybar
 fonts-font-awesome
+pipewire
+pipewire-pulse
+wireplumber
+pulseaudio-utils
+bluez
