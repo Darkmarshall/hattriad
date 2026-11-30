@@ -85,8 +85,8 @@ def release_instance():
 # ---------- the window ----------
 CSS = b"""
 window { background: rgba(6, 6, 24, 0.62); }
-.panel { background: rgba(20, 17, 66, 0.80); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 22px; padding: 16px; }
-.dock { background: rgba(20, 17, 66, 0.80); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 26px; padding: 10px 20px; }
+.panel { background: rgba(20, 17, 66, 0.97); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 22px; padding: 16px; }
+.dock { background: rgba(20, 17, 66, 0.97); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 26px; padding: 10px 20px; }
 .h { color: #B8B5DE; font-size: 11px; letter-spacing: 1px; }
 .ring { border: 3px solid rgba(79, 209, 255, 0.4); border-top-color: #4DA3FF; border-radius: 75px; background: rgba(255, 255, 255, 0.06); color: #EDEBFF; }
 .search { background: rgba(255, 255, 255, 0.08); color: #EDEBFF; border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 14px; padding: 10px 14px; min-height: 30px; font-size: 16px; }
@@ -277,7 +277,9 @@ def run_ui():
     dock.get_style_context().add_class("dock")
     dock.set_halign(Gtk.Align.CENTER)
     for rec in frequent(apps, usage, 7):
-        dock.pack_start(app_button(rec, 40), False, False, 0)
+        db = app_button(rec, 40)
+        db.set_size_request(96, -1)
+        dock.pack_start(db, False, False, 0)
 
     # ----- assemble -----
     panels = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
@@ -287,7 +289,9 @@ def run_ui():
     outer.set_halign(Gtk.Align.CENTER)
     outer.set_valign(Gtk.Align.CENTER)
     outer.pack_start(panels, False, False, 0)
-    outer.pack_start(heading("FREQUENT & SUGGESTED"), False, False, 0)
+    fs = heading("FREQUENT & SUGGESTED")
+    fs.set_halign(Gtk.Align.CENTER)
+    outer.pack_start(fs, False, False, 0)
     outer.pack_start(dock, False, False, 0)
 
     win = Gtk.Window()
