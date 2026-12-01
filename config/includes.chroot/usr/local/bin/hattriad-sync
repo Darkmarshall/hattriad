@@ -1,0 +1,50 @@
+#!/bin/sh
+# Pull the newest HatTriad files from GitHub into the RUNNING system, so a few MB replace a new 1.4 GB ISO.
+#   hattriad-sync              copy the latest scripts, settings and wallpapers, then restart the desktop parts
+#   hattriad-sync --packages   also install the packages listed in the basic bundles
+# A live session forgets everything on reboot, so run this once after each boot.
+set -e
+REPO=${HATTRIAD_REPO:-https://github.com/Darkmarshall/hattriad}
+SRC=${HATTRIAD_SRC:-$HOME/hattriad-src}
+ROOT=${HATTRIAD_ROOT:-/}
+SUDO=${HATTRIAD_SUDO-sudo}
+INC="$SRC/config/includes.chroot"
+
+echo "[sync] getting the latest files..."
+if [ -d "$SRC/.git" ]; then
+  git -C "$SRC" pull --ff-only -q || { rm -rf "$SRC"; git clone --depth 1 -q "$REPO" "$SRC"; }
+else
+  git clone --depth 1 -q "$REPO" "$SRC"
+fi
+
+for d in usr opt etc; do
+  if [ -d "$INC/$d" ]; then
+    echo "[sync] updating /$d"
+    $SUDO mkdir -p "$ROOT/$d"
+    $SUDO cp -a "$INC/$d/." "$ROOT/$d/"
+  fi
+done
+if [ -d "$INC/etc/skel" ] && [ -z "$HATTRIAD_NO_HOME" ]; then
+  echo "[sync] updating your settings in $HOME (this replaces your own edits there)"
+  cp -a "$INC/etc/skel/." "$HOME/"
+fi
+
+if [ "$1" = "--packages" ]; then
+  echo "[sync] installing packages from the basic bundles..."
+  $SUDO apt-get update -qq
+  PKGS=""
+  for p in $(cat "$INC"/usr/share/hattriad/bundles/*.basic | grep -v '^#'); do
+    if apt-cache show "$p" >/dev/null 2>&1; then PKGS="$PKGS $p"; else echo "[sync] not in Debian, skipped: $p"; fi
+  done
+  $SUDO apt-get install -y $PKGS
+fi
+
+if [ -z "$HATTRIAD_NO_RESTART" ]; then
+  echo "[sync] restarting the desktop parts..."
+  pkill -x waybar 2>/dev/null || true
+  pkill -x swaybg 2>/dev/null || true
+  pkill -f hattriad-shell 2>/dev/null || true      # the start-up loop brings it back
+  command -v swaybg >/dev/null && (swaybg -i /usr/share/backgrounds/hattriad/default.jpg -m fill >/dev/null 2>&1 &)
+  command -v waybar >/dev/null && (waybar >/tmp/waybar.log 2>&1 &)
+fi
+echo "[sync] done."
