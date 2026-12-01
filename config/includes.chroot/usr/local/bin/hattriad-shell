@@ -1,0 +1,382 @@
+#!/usr/bin/env python3
+"""HatTriad shell, stage 1: the notification service and the right-hand panel."""
+import json, os, re, signal, sys, time
+from html import unescape
+
+DATA = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), "hattriad")
+HIST = os.path.join(DATA, "notifications.json")
+
+# ---------- logic (no GTK, so it can be tested anywhere) ----------
+def clean(text):
+    """Notifications may contain simple markup (<b>, <i>, <a>): show plain text."""
+    return unescape(re.sub(r"<[^>]+>", "", text or "")).strip()
+
+def ago(ts, now=None):
+    d = max(0, int((now or time.time()) - ts))
+    if d < 60:
+        return "now"
+    if d < 3600:
+        return "%dm ago" % (d // 60)
+    if d < 86400:
+        return "%dh ago" % (d // 3600)
+    return "%dd ago" % (d // 86400)
+
+class Store:
+    """The notification history, saved to a file so it survives a restart."""
+    def __init__(self, path=HIST, limit=50, max_age=7 * 86400):
+        self.path, self.limit, self.max_age = path, limit, max_age
+        self.items_, self.next_id, self.dnd = [], 1, False
+        self.load()
+
+    def load(self):
+        try:
+            with open(self.path) as f:
+                d = json.load(f)
+            self.items_ = list(d.get("items", []))
+            self.dnd = bool(d.get("dnd", False))
+            self.next_id = int(d.get("next_id", 1))
+        except (OSError, ValueError):
+            pass
+        self.prune()
+
+    def save(self):
+        try:
+            os.makedirs(os.path.dirname(self.path), exist_ok=True)
+            with open(self.path, "w") as f:
+                json.dump({"items": self.items_, "dnd": self.dnd, "next_id": self.next_id}, f)
+        except OSError:
+            pass
+
+    def prune(self, now=None):
+        now = now or time.time()
+        self.items_ = [r for r in self.items_ if now - r["time"] < self.max_age][-self.limit:]
+
+    def add(self, app, icon, summary, body, actions, urgency, replaces=0):
+        rec = {"app": app, "icon": icon, "summary": summary, "body": body,
+               "actions": actions, "urgency": urgency, "time": time.time()}
+        old = next((r for r in self.items_ if r["id"] == replaces), None) if replaces else None
+        if old:
+            rec["id"] = old["id"]
+            self.items_.remove(old)
+        else:
+            rec["id"] = self.next_id
+            self.next_id += 1
+        self.items_.append(rec)
+        self.prune()
+        return rec
+
+    def remove(self, nid):
+        before = len(self.items_)
+        self.items_ = [r for r in self.items_ if r["id"] != nid]
+        return len(self.items_) < before
+
+    def clear(self):
+        ids = [r["id"] for r in self.items_]
+        self.items_ = []
+        return ids
+
+    def items(self):
+        return sorted(self.items_, key=lambda r: -r["time"])
+
+# ---------- D-Bus: the standard notification interface ----------
+NOTIFY_XML = """
+<node>
+  <interface name="org.freedesktop.Notifications">
+    <method name="GetCapabilities"><arg direction="out" type="as"/></method>
+    <method name="Notify">
+      <arg direction="in" type="s" name="app_name"/>
+      <arg direction="in" type="u" name="replaces_id"/>
+      <arg direction="in" type="s" name="app_icon"/>
+      <arg direction="in" type="s" name="summary"/>
+      <arg direction="in" type="s" name="body"/>
+      <arg direction="in" type="as" name="actions"/>
+      <arg direction="in" type="a{sv}" name="hints"/>
+      <arg direction="in" type="i" name="expire_timeout"/>
+      <arg direction="out" type="u"/>
+    </method>
+    <method name="CloseNotification"><arg direction="in" type="u" name="id"/></method>
+    <method name="GetServerInformation">
+      <arg direction="out" type="s"/><arg direction="out" type="s"/>
+      <arg direction="out" type="s"/><arg direction="out" type="s"/>
+    </method>
+    <signal name="NotificationClosed"><arg type="u"/><arg type="u"/></signal>
+    <signal name="ActionInvoked"><arg type="u"/><arg type="s"/></signal>
+  </interface>
+</node>
+"""
+OBJ_PATH, IFACE = "/org/freedesktop/Notifications", "org.freedesktop.Notifications"
+
+# ---------- the windows ----------
+CSS = b"""
+window { background: transparent; }
+.panel { background: rgba(20, 17, 66, 0.92); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 18px; padding: 14px 16px; }
+.popup { background: rgba(20, 17, 66, 0.97); border: 1px solid rgba(139, 123, 255, 0.8); border-radius: 14px; padding: 12px 14px; }
+.item { background: rgba(255, 255, 255, 0.07); border-radius: 12px; padding: 10px; }
+.critical { border: 1px solid #FF5C7A; }
+label { color: #EDEBFF; }
+.muted { color: #B8B5DE; font-size: 12px; }
+.title { font-size: 14px; font-weight: bold; }
+.app { font-size: 12px; font-weight: bold; color: #B8B5DE; }
+.chip { background: rgba(139, 123, 255, 0.35); border-radius: 8px; padding: 1px 8px; font-size: 12px; }
+button { background: rgba(255, 255, 255, 0.10); color: #EDEBFF; border: none; border-radius: 10px; padding: 4px 10px; }
+button:hover { background: rgba(139, 123, 255, 0.40); }
+button.x { padding: 0 8px; min-width: 20px; }
+scrolledwindow, viewport { background: transparent; }
+"""
+
+def run_ui():
+    import gi
+    gi.require_version("Gtk", "3.0")
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gdk, Gio, GLib, Gtk
+    try:
+        gi.require_version("GtkLayerShell", "0.1")
+        from gi.repository import GtkLayerShell
+    except (ValueError, ImportError):
+        GtkLayerShell = None
+
+    store = Store()
+    conn_box = {"conn": None}
+
+    def emit(name, fmt, args):
+        c = conn_box["conn"]
+        if c is not None:
+            c.emit_signal(None, OBJ_PATH, IFACE, name, GLib.Variant(fmt, args))
+
+    def icon_widget(rec, size):
+        theme = Gtk.IconTheme.get_default()
+        name = rec.get("icon") or ""
+        if name.startswith("/") and os.path.isfile(name):
+            try:
+                from gi.repository import GdkPixbuf
+                return Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_size(name, size, size))
+            except Exception:
+                pass
+        for cand in (name, rec.get("entry", ""), (rec.get("app") or "").lower().replace(" ", "-")):
+            if cand and theme.has_icon(cand):
+                img = Gtk.Image.new_from_icon_name(cand, Gtk.IconSize.BUTTON)
+                img.set_pixel_size(size)
+                return img
+        img = Gtk.Image.new_from_icon_name("dialog-information-symbolic", Gtk.IconSize.BUTTON)
+        img.set_pixel_size(size)
+        return img
+
+    def label(text, css=None, wrap=False, lines=0):
+        l = Gtk.Label(label=text, xalign=0)
+        if css:
+            l.get_style_context().add_class(css)
+        if wrap:
+            l.set_line_wrap(True)
+            l.set_max_width_chars(34)
+            l.set_width_chars(10)
+        if lines:
+            l.set_lines(lines)
+            l.set_ellipsize(3)
+        return l
+
+    def layer_window(anchors, margins, layer):
+        win = Gtk.Window()
+        win.set_app_paintable(True)
+        vis = win.get_screen().get_rgba_visual()
+        if vis is not None:
+            win.set_visual(vis)
+        if GtkLayerShell is not None:
+            GtkLayerShell.init_for_window(win)
+            GtkLayerShell.set_namespace(win, "hattriad-shell")
+            GtkLayerShell.set_layer(win, layer)
+            for edge in anchors:
+                GtkLayerShell.set_anchor(win, edge, True)
+            for edge, m in margins.items():
+                GtkLayerShell.set_margin(win, edge, m)
+            GtkLayerShell.set_keyboard_mode(win, GtkLayerShell.KeyboardMode.NONE)
+        return win
+
+    E = GtkLayerShell.Edge if GtkLayerShell else None
+    L = GtkLayerShell.Layer if GtkLayerShell else None
+
+    # ----- the panel -----
+    panel = layer_window([E.TOP, E.RIGHT] if E else [], {E.TOP: 56, E.RIGHT: 16} if E else {}, L.TOP if L else None)
+    card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+    card.get_style_context().add_class("panel")
+    card.set_size_request(290, -1)
+    head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    title = label("Notifications", "title")
+    count = label("", "chip")
+    head.pack_start(title, False, False, 0)
+    head.pack_start(count, False, False, 0)
+    fold = Gtk.Button(label="\u25be")
+    fold.get_style_context().add_class("x")
+    head.pack_end(fold, False, False, 0)
+    card.pack_start(head, False, False, 0)
+    reveal = Gtk.Revealer()
+    reveal.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+    reveal.set_reveal_child(True)
+    body_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    dnd = Gtk.ToggleButton(label="Do not disturb")
+    dnd.set_active(store.dnd)
+    clear_btn = Gtk.Button(label="Clear all")
+    controls.pack_start(dnd, False, False, 0)
+    controls.pack_end(clear_btn, False, False, 0)
+    body_box.pack_start(controls, False, False, 0)
+    scroll = Gtk.ScrolledWindow()
+    scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+    scroll.set_propagate_natural_height(True)
+    scroll.set_max_content_height(480)
+    listing = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    scroll.add(listing)
+    body_box.pack_start(scroll, True, True, 0)
+    reveal.add(body_box)
+    card.pack_start(reveal, False, False, 0)
+    panel.add(card)
+
+    def close_notification(nid, reason):
+        if store.remove(nid):
+            store.save()
+            emit("NotificationClosed", "(uu)", (nid, reason))
+            refresh()
+
+    def item_card(rec):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.get_style_context().add_class("item")
+        if rec["urgency"] >= 2:
+            box.get_style_context().add_class("critical")
+        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        top.pack_start(icon_widget(rec, 18), False, False, 0)
+        top.pack_start(label(rec["app"] or "System", "app"), True, True, 0)
+        top.pack_start(label(ago(rec["time"]), "muted"), False, False, 0)
+        x = Gtk.Button(label="\u00d7")
+        x.get_style_context().add_class("x")
+        x.connect("clicked", lambda _b, n=rec["id"]: close_notification(n, 2))
+        top.pack_start(x, False, False, 0)
+        box.pack_start(top, False, False, 0)
+        if rec["summary"]:
+            box.pack_start(label(rec["summary"], "title", wrap=True), False, False, 0)
+        if rec["body"]:
+            box.pack_start(label(rec["body"], wrap=True, lines=3), False, False, 0)
+        acts = rec["actions"]
+        pairs = [(acts[i], acts[i + 1]) for i in range(0, len(acts) - 1, 2) if acts[i] != "default"]
+        if pairs:
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            for key, text in pairs:
+                b = Gtk.Button(label=text)
+                b.connect("clicked", lambda _b, n=rec["id"], k=key: (emit("ActionInvoked", "(us)", (n, k)), close_notification(n, 2)))
+                row.pack_start(b, False, False, 0)
+            box.pack_start(row, False, False, 0)
+        return box
+
+    def refresh():
+        for c in listing.get_children():
+            listing.remove(c)
+        items = store.items()
+        count.set_text("%d" % len(items) if items else "")
+        if not items:
+            listing.pack_start(label("No notifications.", "muted"), False, False, 0)
+        for rec in items:
+            listing.pack_start(item_card(rec), False, False, 0)
+        listing.show_all()
+        count.set_visible(bool(items))
+
+    def toggle_fold(*_):
+        reveal.set_reveal_child(not reveal.get_reveal_child())
+        fold.set_label("\u25b8" if not reveal.get_reveal_child() else "\u25be")
+
+    def on_dnd(btn):
+        store.dnd = btn.get_active()
+        store.save()
+
+    def clear_all(*_):
+        for nid in store.clear():
+            emit("NotificationClosed", "(uu)", (nid, 2))
+        store.save()
+        refresh()
+
+    fold.connect("clicked", toggle_fold)
+    dnd.connect("toggled", on_dnd)
+    clear_btn.connect("clicked", clear_all)
+
+    # ----- the pop-ups, left of the panel -----
+    pop = layer_window([E.TOP, E.RIGHT] if E else [], {E.TOP: 56, E.RIGHT: 318} if E else {}, L.OVERLAY if L else None)
+    pop_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    pop_box.set_size_request(320, -1)
+    pop.add(pop_box)
+
+    def drop_popup(w):
+        if w.get_parent() is pop_box:
+            pop_box.remove(w)
+            w.destroy()
+            if not pop_box.get_children():
+                pop.hide()
+        return False
+
+    def show_popup(rec):
+        if store.dnd and rec["urgency"] < 2:
+            return
+        inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        inner.get_style_context().add_class("popup")
+        if rec["urgency"] >= 2:
+            inner.get_style_context().add_class("critical")
+        top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        top.pack_start(icon_widget(rec, 18), False, False, 0)
+        top.pack_start(label(rec["app"] or "System", "app"), True, True, 0)
+        inner.pack_start(top, False, False, 0)
+        if rec["summary"]:
+            inner.pack_start(label(rec["summary"], "title", wrap=True), False, False, 0)
+        if rec["body"]:
+            inner.pack_start(label(rec["body"], wrap=True, lines=3), False, False, 0)
+        ev = Gtk.EventBox()
+        ev.set_visible_window(False)
+        ev.add(inner)
+        ev.connect("button-press-event", lambda w, _e: drop_popup(w))
+        pop_box.pack_start(ev, False, False, 0)
+        pop.show_all()
+        if rec["urgency"] < 2:
+            GLib.timeout_add_seconds(6, drop_popup, ev)
+
+    # ----- the service -----
+    info = Gio.DBusNodeInfo.new_for_xml(NOTIFY_XML)
+
+    def on_call(conn, sender, path, iface, method, params, inv):
+        if method == "GetCapabilities":
+            inv.return_value(GLib.Variant("(as)", (["body", "actions", "persistence"],)))
+        elif method == "GetServerInformation":
+            inv.return_value(GLib.Variant("(ssss)", ("HatTriad", "HatTriad", "0.1", "1.2")))
+        elif method == "CloseNotification":
+            close_notification(params.unpack()[0], 3)
+            inv.return_value(None)
+        elif method == "Notify":
+            app, rid, icon, summary, body, actions, hints, _timeout = params.unpack()
+            rec = store.add(app or "", icon or "", clean(summary), clean(body), list(actions),
+                            int(hints.get("urgency", 1)), rid)
+            if hints.get("desktop-entry"):
+                rec["entry"] = str(hints["desktop-entry"])
+            store.save()
+            refresh()
+            show_popup(rec)
+            inv.return_value(GLib.Variant("(u)", (rec["id"],)))
+
+    def on_bus(conn, name):
+        conn_box["conn"] = conn
+        conn.register_object(OBJ_PATH, info.interfaces[0], on_call, None, None)
+
+    def on_lost(conn, name):
+        print("could not own", name, "(another notification service is running?)", file=sys.stderr)
+
+    Gio.bus_own_name(Gio.BusType.SESSION, IFACE, Gio.BusNameOwnerFlags.NONE, on_bus, None, on_lost)
+
+    # ----- start -----
+    css = Gtk.CssProvider()
+    css.load_from_data(CSS)
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+    refresh()
+    panel.show_all()
+    GLib.timeout_add_seconds(30, lambda: (refresh(), True)[1])
+    GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGTERM, lambda: (Gtk.main_quit(), False)[1])
+    Gtk.main()
+
+def main():
+    run_ui()
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())
