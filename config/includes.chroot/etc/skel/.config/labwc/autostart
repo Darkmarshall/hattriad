@@ -1,5 +1,5 @@
 swaybg -i /usr/share/backgrounds/hattriad/default.jpg -m fill >/dev/null 2>&1 &
 waybar >/tmp/waybar.log 2>&1 &
 sh -c 'while true; do hattriad-shell 2>>/tmp/hattriad-shell.log; sleep 2; done' >/dev/null 2>&1 &
-sh -c 'sleep 12; notify-send "HatTriad" "Notification service is working"; notify-send -a Firefox "Download finished" "report.pdf saved to Downloads"; notify-send -u critical "Low disk space" "Only 5% left on /"' >/dev/null 2>&1 &
-foot sh -c 'sleep 15; head -2 /etc/os-release; echo; tail -5 /tmp/hattriad-shell.log; exec bash' >/dev/null 2>&1 &
+sh -c 'for i in $(seq 1 25); do sleep 3; notify-send "HatTriad" "Notification service is working" >>/tmp/notify-test.log 2>&1 && break; echo "try $i failed" >>/tmp/notify-test.log; done; notify-send -a Firefox "Download finished" "report.pdf saved to Downloads" >>/tmp/notify-test.log 2>&1; notify-send -u critical "Low disk space" "Only 5% left on /" >>/tmp/notify-test.log 2>&1' >/dev/null 2>&1 &
+foot sh -c 'sleep 40; head -2 /etc/os-release; echo; which notify-send; busctl --user list 2>&1 | grep -i notif; echo; tail -4 /tmp/notify-test.log; echo; tail -4 /tmp/hattriad-shell.log; exec bash' >/dev/null 2>&1 &
