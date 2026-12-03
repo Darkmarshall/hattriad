@@ -4,3 +4,4 @@ gir1.2-gtk-3.0
 gir1.2-gtklayershell-0.1
 playerctl
 libnotify-bin
+rfkill

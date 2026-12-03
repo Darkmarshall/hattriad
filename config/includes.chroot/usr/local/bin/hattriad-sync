@@ -43,7 +43,7 @@ if [ -z "$HATTRIAD_NO_RESTART" ]; then
   echo "[sync] restarting the desktop parts..."
   pkill -x waybar 2>/dev/null || true
   pkill -x swaybg 2>/dev/null || true
-  pkill -f hattriad-shell 2>/dev/null || true      # the start-up loop brings it back
+  pkill -f '/usr/bin/python3 /usr/local/bin/hattriad-shell' 2>/dev/null || true      # the start-up loop brings it back
   command -v swaybg >/dev/null && (swaybg -i /usr/share/backgrounds/hattriad/default.jpg -m fill >/dev/null 2>&1 &)
   command -v waybar >/dev/null && (waybar >/tmp/waybar.log 2>&1 &)
 fi

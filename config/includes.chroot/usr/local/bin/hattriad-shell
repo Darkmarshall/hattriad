@@ -78,6 +78,53 @@ class Store:
     def items(self):
         return sorted(self.items_, key=lambda r: -r["time"])
 
+def sh(cmd, timeout=1.5):
+    """Run a command and return its output, or None if it failed or is missing."""
+    import subprocess
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return r.stdout.strip() if r.returncode == 0 else None
+    except Exception:
+        return None
+
+def cpu_percent(prev, cur):
+    """prev and cur are (idle, total) counters from /proc/stat."""
+    di, dt = cur[0] - prev[0], cur[1] - prev[1]
+    return 0 if dt <= 0 else max(0, min(100, round(100 * (1 - di / dt))))
+
+def read_cpu():
+    with open("/proc/stat") as f:
+        vals = [int(v) for v in f.readline().split()[1:]]
+    return vals[3] + (vals[4] if len(vals) > 4 else 0), sum(vals)
+
+def mem_percent(text):
+    info = {}
+    for line in text.splitlines():
+        k, _, v = line.partition(":")
+        if v.strip():
+            info[k] = int(v.split()[0])
+    total, avail = info.get("MemTotal", 0), info.get("MemAvailable", 0)
+    return 0 if total <= 0 else round(100 * (1 - avail / total))
+
+def disk_percent(path="/"):
+    st = os.statvfs(path)
+    total, free = st.f_blocks * st.f_frsize, st.f_bavail * st.f_frsize
+    return 0 if total <= 0 else round(100 * (1 - free / total))
+
+def parse_blocked(text):
+    """From `rfkill list`: None if there is no device, True if all are soft-blocked, else False."""
+    states = [l.split(":", 1)[1].strip().lower() for l in (text or "").splitlines()
+              if l.strip().lower().startswith("soft blocked")]
+    return None if not states else all(s == "yes" for s in states)
+
+def has_wifi(text):
+    """From `nmcli -t -f TYPE device`."""
+    return any(l.strip() == "wifi" for l in (text or "").splitlines())
+
+def mm_ss(seconds):
+    s = max(0, int(seconds))
+    return "%d:%02d" % (s // 60, s % 60)
+
 # ---------- D-Bus: the standard notification interface ----------
 NOTIFY_XML = """
 <node>
@@ -122,6 +169,17 @@ button { background: rgba(255, 255, 255, 0.10); color: #EDEBFF; border: none; bo
 button:hover { background: rgba(139, 123, 255, 0.40); }
 button.x { padding: 0 8px; min-width: 20px; }
 scrolledwindow, viewport { background: transparent; }
+.fa { font-family: "FontAwesome", "Font Awesome 5 Free", sans-serif; }
+.qs { min-width: 40px; min-height: 40px; border-radius: 14px; font-size: 16px; }
+.qs:checked { background: #2F7BFF; }
+progressbar trough { background: rgba(255, 255, 255, 0.18); min-height: 4px; border-radius: 2px; }
+progressbar progress { background: #8B7BFF; min-height: 4px; border-radius: 2px; }
+levelbar trough { background: rgba(255, 255, 255, 0.18); min-height: 6px; border-radius: 3px; }
+levelbar block.filled { border-radius: 3px; min-height: 6px; }
+levelbar block.empty { background: transparent; }
+levelbar.cpu block.filled { background: #4FD1FF; }
+levelbar.ram block.filled { background: #8B7BFF; }
+levelbar.disk block.filled { background: #34D399; }
 """
 
 def run_ui():
@@ -194,41 +252,193 @@ def run_ui():
     E = GtkLayerShell.Edge if GtkLayerShell else None
     L = GtkLayerShell.Layer if GtkLayerShell else None
 
-    # ----- the panel -----
+    # ----- the panel: four collapsible cards -----
     panel = layer_window([E.TOP, E.RIGHT] if E else [], {E.TOP: 56, E.RIGHT: 16} if E else {}, L.TOP if L else None)
-    card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-    card.get_style_context().add_class("panel")
-    card.set_size_request(290, -1)
-    head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-    title = label("Notifications", "title")
-    count = label("", "chip")
-    head.pack_start(title, False, False, 0)
-    head.pack_start(count, False, False, 0)
-    fold = Gtk.Button(label="\u25be")
-    fold.get_style_context().add_class("x")
-    head.pack_end(fold, False, False, 0)
-    card.pack_start(head, False, False, 0)
-    reveal = Gtk.Revealer()
-    reveal.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
-    reveal.set_reveal_child(True)
-    body_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+    stack = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    stack.set_size_request(290, -1)
+    panel.add(stack)
+
+    def make_card(title, glyph, expanded):
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        card.get_style_context().add_class("panel")
+        head = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        head.pack_start(label(glyph, "fa"), False, False, 0)
+        head.pack_start(label(title, "title"), False, False, 0)
+        fold = Gtk.Button(label="\u25be" if expanded else "\u25b8")
+        fold.get_style_context().add_class("x")
+        head.pack_end(fold, False, False, 0)
+        extra = label("", "muted")
+        head.pack_end(extra, False, False, 0)
+        reveal = Gtk.Revealer()
+        reveal.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
+        reveal.set_reveal_child(expanded)
+        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        reveal.add(body)
+
+        def toggle(*_):
+            r = not reveal.get_reveal_child()
+            reveal.set_reveal_child(r)
+            fold.set_label("\u25be" if r else "\u25b8")
+            GLib.timeout_add(350, lambda: (panel.resize(290, 1), False)[1])
+
+        fold.connect("clicked", toggle)
+        card.pack_start(head, False, False, 0)
+        card.pack_start(reveal, False, False, 0)
+        stack.pack_start(card, False, False, 0)
+        return body, extra
+
+    # --- card 1: now playing ---
+    mbody, mextra = make_card("Now playing", "\uf001", True)
+    mtitle = label("Nothing playing", "title", wrap=True)
+    martist = label("", "muted")
+    mbar = Gtk.ProgressBar()
+    mbody.pack_start(mtitle, False, False, 0)
+    mbody.pack_start(martist, False, False, 0)
+    mbody.pack_start(mbar, False, False, 4)
+    mctl = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+    mctl.set_halign(Gtk.Align.CENTER)
+    mbtn = {}
+    for key, glyph, cmd in (("prev", "\uf04a", "previous"), ("play", "\uf04b", "play-pause"), ("next", "\uf04e", "next")):
+        b = Gtk.Button(label=glyph)
+        b.get_style_context().add_class("fa")
+        b.connect("clicked", lambda _b, c=cmd: (sh(["playerctl", c]), GLib.timeout_add(400, lambda: (update_media(), False)[1])))
+        mctl.pack_start(b, False, False, 0)
+        mbtn[key] = b
+    mbody.pack_start(mctl, False, False, 0)
+
+    def update_media():
+        status = sh(["playerctl", "status"])
+        if status is None:
+            mtitle.set_text("Nothing playing")
+            martist.set_text("")
+            mextra.set_text("")
+            mbar.set_fraction(0)
+            for b in mbtn.values():
+                b.set_sensitive(False)
+            return True
+        meta = sh(["playerctl", "metadata", "--format", "{{title}}|{{artist}}"]) or "|"
+        title, _, artist = meta.partition("|")
+        mtitle.set_text(title or "Unknown")
+        martist.set_text(artist)
+        mbtn["play"].set_label("\uf04c" if status == "Playing" else "\uf04b")
+        for b in mbtn.values():
+            b.set_sensitive(True)
+        try:
+            pos = float(sh(["playerctl", "position"]) or 0)
+            length = int(sh(["playerctl", "metadata", "mpris:length"]) or 0) / 1e6
+            mbar.set_fraction(min(1.0, pos / length) if length > 0 else 0)
+            mextra.set_text("%s / %s" % (mm_ss(pos), mm_ss(length)) if length > 0 else "")
+        except ValueError:
+            mbar.set_fraction(0)
+        return True
+
+    # --- card 2: notifications ---
+    nbody, count = make_card("Notifications", "\uf0f3", True)
+    count.get_style_context().add_class("chip")
+    count.set_no_show_all(True)
     controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
     dnd = Gtk.ToggleButton(label="Do not disturb")
     dnd.set_active(store.dnd)
     clear_btn = Gtk.Button(label="Clear all")
     controls.pack_start(dnd, False, False, 0)
     controls.pack_end(clear_btn, False, False, 0)
-    body_box.pack_start(controls, False, False, 0)
+    nbody.pack_start(controls, False, False, 0)
     scroll = Gtk.ScrolledWindow()
     scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
     scroll.set_propagate_natural_height(True)
-    scroll.set_max_content_height(480)
+    scroll.set_max_content_height(230)
     listing = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     scroll.add(listing)
-    body_box.pack_start(scroll, True, True, 0)
-    reveal.add(body_box)
-    card.pack_start(reveal, False, False, 0)
-    panel.add(card)
+    nbody.pack_start(scroll, True, True, 0)
+
+    # --- card 3: quick settings ---
+    qbody, _qx = make_card("Quick settings", "\uf1de", True)
+    qrow = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+    qrow.set_homogeneous(True)
+    qbody.pack_start(qrow, False, False, 0)
+
+    def wifi_state():
+        if not has_wifi(sh(["nmcli", "-t", "-f", "TYPE", "device"])):
+            return None
+        return (sh(["nmcli", "radio", "wifi"]) or "") == "enabled"
+
+    def bt_state():
+        blocked = parse_blocked(sh(["rfkill", "list", "bluetooth"]))
+        return None if blocked is None else not blocked
+
+    def plane_state():
+        return parse_blocked(sh(["rfkill", "list"]))
+
+    quick = {}
+    for key, glyph, tip, getter, setter in (
+        ("wifi", "\uf1eb", "Wi-Fi", wifi_state, lambda on: sh(["nmcli", "radio", "wifi", "on" if on else "off"])),
+        ("bt", "\uf293", "Bluetooth", bt_state, lambda on: sh(["rfkill", "unblock" if on else "block", "bluetooth"])),
+        ("plane", "\uf072", "Airplane mode", plane_state, lambda on: sh(["rfkill", "block" if on else "unblock", "all"])),
+        ("hot", "\uf012", "Hotspot", lambda: None, lambda on: None),
+    ):
+        t = Gtk.ToggleButton(label=glyph)
+        t.get_style_context().add_class("fa")
+        t.get_style_context().add_class("qs")
+        t.set_tooltip_text(tip)
+        quick[key] = {"btn": t, "get": getter, "tip": tip, "busy": False}
+
+        def on_toggled(btn, k=key, s=setter):
+            if quick[k]["busy"]:
+                return
+            s(btn.get_active())
+            GLib.timeout_add(1200, lambda: (update_quick(), False)[1])
+
+        t.connect("toggled", on_toggled)
+        qrow.pack_start(t, True, True, 0)
+
+    def update_quick():
+        for q in quick.values():
+            state = q["get"]()
+            q["busy"] = True
+            q["btn"].set_sensitive(state is not None)
+            q["btn"].set_active(bool(state))
+            q["btn"].set_tooltip_text(q["tip"] if state is not None else q["tip"] + " (not available here)")
+            q["busy"] = False
+        return True
+
+    # --- card 4: system monitor (collapsed by default) ---
+    sbody, sextra = make_card("System monitor", "\uf0e4", False)
+    meters = {}
+    for key, name in (("cpu", "CPU"), ("ram", "RAM"), ("disk", "Storage")):
+        row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        nm = label(name)
+        nm.set_width_chars(8)
+        bar = Gtk.LevelBar()
+        bar.remove_offset_value(None)
+        bar.set_min_value(0)
+        bar.set_max_value(100)
+        bar.set_hexpand(True)
+        bar.set_valign(Gtk.Align.CENTER)
+        bar.get_style_context().add_class(key)
+        pct = label("0%")
+        pct.set_width_chars(4)
+        row.pack_start(nm, False, False, 0)
+        row.pack_start(bar, True, True, 0)
+        row.pack_start(pct, False, False, 0)
+        sbody.pack_start(row, False, False, 0)
+        meters[key] = (bar, pct)
+    cpu_prev = {"v": read_cpu()}
+
+    def update_monitor():
+        cur = read_cpu()
+        cpu = cpu_percent(cpu_prev["v"], cur)
+        cpu_prev["v"] = cur
+        try:
+            with open("/proc/meminfo") as f:
+                ram = mem_percent(f.read())
+        except OSError:
+            ram = 0
+        disk = disk_percent("/")
+        for key, value in (("cpu", cpu), ("ram", ram), ("disk", disk)):
+            meters[key][0].set_value(value)
+            meters[key][1].set_text("%d%%" % value)
+        sextra.set_text("CPU %d%% \u00b7 RAM %d%%" % (cpu, ram))
+        return True
 
     def close_notification(nid, reason):
         if store.remove(nid):
@@ -276,10 +486,7 @@ def run_ui():
             listing.pack_start(item_card(rec), False, False, 0)
         listing.show_all()
         count.set_visible(bool(items))
-
-    def toggle_fold(*_):
-        reveal.set_reveal_child(not reveal.get_reveal_child())
-        fold.set_label("\u25b8" if not reveal.get_reveal_child() else "\u25be")
+        GLib.idle_add(lambda: (panel.resize(290, 1), False)[1])
 
     def on_dnd(btn):
         store.dnd = btn.get_active()
@@ -291,7 +498,6 @@ def run_ui():
         store.save()
         refresh()
 
-    fold.connect("clicked", toggle_fold)
     dnd.connect("toggled", on_dnd)
     clear_btn.connect("clicked", clear_all)
 
@@ -330,6 +536,7 @@ def run_ui():
         ev.connect("button-press-event", lambda w, _e: drop_popup(w))
         pop_box.pack_start(ev, False, False, 0)
         pop.show_all()
+        GLib.idle_add(lambda: (pop.resize(320, 1), False)[1])
         if rec["urgency"] < 2:
             GLib.timeout_add_seconds(6, drop_popup, ev)
 
@@ -369,7 +576,13 @@ def run_ui():
     css.load_from_data(CSS)
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
     refresh()
+    update_media()
+    update_quick()
+    update_monitor()
     panel.show_all()
+    GLib.timeout_add_seconds(2, update_media)
+    GLib.timeout_add_seconds(5, update_quick)
+    GLib.timeout_add_seconds(2, update_monitor)
     GLib.timeout_add_seconds(30, lambda: (refresh(), True)[1])
     GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGTERM, lambda: (Gtk.main_quit(), False)[1])
     Gtk.main()
