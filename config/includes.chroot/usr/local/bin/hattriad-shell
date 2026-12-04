@@ -268,6 +268,9 @@ def run_ui():
         fold.get_style_context().add_class("x")
         head.pack_end(fold, False, False, 0)
         extra = label("", "muted")
+        extra.set_ellipsize(3)
+        extra.set_width_chars(1)
+        extra.set_max_width_chars(20)
         head.pack_end(extra, False, False, 0)
         reveal = Gtk.Revealer()
         reveal.set_transition_type(Gtk.RevealerTransitionType.SLIDE_DOWN)
@@ -486,6 +489,9 @@ def run_ui():
             listing.pack_start(item_card(rec), False, False, 0)
         listing.show_all()
         count.set_visible(bool(items))
+        h = 40 if not items else min(230, 98 * len(items) + 8 * (len(items) - 1))
+        scroll.set_min_content_height(h)
+        scroll.get_vadjustment().set_value(0)
         GLib.idle_add(lambda: (panel.resize(290, 1), False)[1])
 
     def on_dnd(btn):
@@ -502,7 +508,7 @@ def run_ui():
     clear_btn.connect("clicked", clear_all)
 
     # ----- the pop-ups, left of the panel -----
-    pop = layer_window([E.TOP, E.RIGHT] if E else [], {E.TOP: 56, E.RIGHT: 318} if E else {}, L.OVERLAY if L else None)
+    pop = layer_window([E.TOP, E.RIGHT] if E else [], {E.TOP: 56, E.RIGHT: 390} if E else {}, L.OVERLAY if L else None)
     pop_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     pop_box.set_size_request(320, -1)
     pop.add(pop_box)
