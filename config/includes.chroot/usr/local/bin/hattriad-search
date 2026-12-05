@@ -5,7 +5,7 @@ import json, os, signal, subprocess, sys, time
 DATA = os.path.join(os.environ.get("XDG_DATA_HOME", os.path.expanduser("~/.local/share")), "hattriad")
 USAGE = os.path.join(DATA, "usage.json")
 PIDFILE = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "hattriad-search.pid")
-FALLBACK = ["foot", "pcmanfm", "firefox", "mousepad"]      # shown until you have a launch history
+FALLBACK = ["foot", "pcmanfm", "firefox", "mousepad", "wireshark", "burp", "social"]      # shown until you have a launch history
 
 # ---------- logic (no GTK, so it can be tested anywhere) ----------
 def load_usage():
@@ -85,8 +85,9 @@ def release_instance():
 # ---------- the window ----------
 CSS = b"""
 window { background: rgba(6, 6, 24, 0.62); }
-.panel { background: rgba(20, 17, 66, 0.97); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 22px; padding: 16px; }
-.dock { background: rgba(20, 17, 66, 0.97); border: 1px solid rgba(255, 255, 255, 0.15); border-radius: 26px; padding: 10px 20px; }
+.panel { background: rgba(20, 17, 66, 0.55); border: 1px solid rgba(139, 123, 255, 0.45); border-radius: 22px; padding: 16px; box-shadow: 0 0 28px rgba(79, 163, 255, 0.22); }
+.tint { background: rgba(6, 6, 24, 0.50); }
+.dock { background: rgba(20, 17, 66, 0.55); border: 1px solid rgba(139, 123, 255, 0.45); border-radius: 26px; padding: 10px 20px; box-shadow: 0 0 28px rgba(79, 163, 255, 0.22); }
 .h { color: #B8B5DE; font-size: 11px; letter-spacing: 1px; }
 .ring { border: 3px solid rgba(79, 209, 255, 0.4); border-top-color: #4DA3FF; border-radius: 75px; background: rgba(255, 255, 255, 0.06); color: #EDEBFF; }
 .search { background: rgba(255, 255, 255, 0.08); color: #EDEBFF; border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 14px; padding: 10px 14px; min-height: 30px; font-size: 16px; }
@@ -190,7 +191,14 @@ def run_ui():
     glass.set_pixel_size(56)
     glass.set_hexpand(True)
     glass.set_vexpand(True)
-    ring.pack_start(glass, True, True, 0)
+    ring_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+    ring_inner.set_valign(Gtk.Align.CENTER)
+    ring_inner.set_hexpand(True)
+    ring_inner.pack_start(glass, False, False, 0)
+    ring_label = Gtk.Label(label="Search HatTriad")
+    ring_label.get_style_context().add_class("muted")
+    ring_inner.pack_start(ring_label, False, False, 0)
+    ring.pack_start(ring_inner, True, True, 0)
     centre.pack_start(ring, False, False, 10)
     centre.pack_start(heading("SEARCH APPS, FILES, COMMANDS"), False, False, 0)
     entry = Gtk.SearchEntry()
@@ -300,7 +308,28 @@ def run_ui():
     visual = win.get_screen().get_rgba_visual()
     if visual is not None:
         win.set_visual(visual)
-    win.add(outer)
+    base = None
+    try:
+        if subprocess.run(["grim", "/tmp/hattriad-search-bg.png"], timeout=3, capture_output=True).returncode == 0:
+            from gi.repository import GdkPixbuf
+            pb = GdkPixbuf.Pixbuf.new_from_file("/tmp/hattriad-search-bg.png")
+            bw, bh = pb.get_width(), pb.get_height()
+            tiny = pb.scale_simple(max(1, bw // 14), max(1, bh // 14), GdkPixbuf.InterpType.BILINEAR)
+            base = Gtk.Image.new_from_pixbuf(tiny.scale_simple(bw, bh, GdkPixbuf.InterpType.BILINEAR))
+        if os.path.exists("/tmp/hattriad-search-bg.png"):
+            os.remove("/tmp/hattriad-search-bg.png")
+    except Exception:
+        base = None
+    if base is not None:
+        ov = Gtk.Overlay()
+        ov.add(base)
+        tint = Gtk.Box()
+        tint.get_style_context().add_class("tint")
+        ov.add_overlay(tint)
+        ov.add_overlay(outer)
+        win.add(ov)
+    else:
+        win.add(outer)
     css = Gtk.CssProvider()
     css.load_from_data(CSS)
     Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)

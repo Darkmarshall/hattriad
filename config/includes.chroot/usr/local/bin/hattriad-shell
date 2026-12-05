@@ -255,7 +255,7 @@ def run_ui():
     # ----- the panel: four collapsible cards -----
     panel = layer_window([E.TOP, E.RIGHT] if E else [], {E.TOP: 56, E.RIGHT: 16} if E else {}, L.TOP if L else None)
     stack = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-    stack.set_size_request(290, -1)
+    stack.set_size_request(340, -1)
     panel.add(stack)
 
     def make_card(title, glyph, expanded):
@@ -282,7 +282,7 @@ def run_ui():
             r = not reveal.get_reveal_child()
             reveal.set_reveal_child(r)
             fold.set_label("\u25be" if r else "\u25b8")
-            GLib.timeout_add(350, lambda: (panel.resize(290, 1), False)[1])
+            GLib.timeout_add(350, lambda: (panel.resize(340, 1), False)[1])
 
         fold.connect("clicked", toggle)
         card.pack_start(head, False, False, 0)
@@ -295,11 +295,13 @@ def run_ui():
     mtitle = label("Nothing playing", "title", wrap=True)
     martist = label("", "muted")
     mbar = Gtk.ProgressBar()
+    mbar.set_no_show_all(True)
     mbody.pack_start(mtitle, False, False, 0)
     mbody.pack_start(martist, False, False, 0)
     mbody.pack_start(mbar, False, False, 4)
     mctl = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
     mctl.set_halign(Gtk.Align.CENTER)
+    mctl.set_no_show_all(True)
     mbtn = {}
     for key, glyph, cmd in (("prev", "\uf04a", "previous"), ("play", "\uf04b", "play-pause"), ("next", "\uf04e", "next")):
         b = Gtk.Button(label=glyph)
@@ -316,6 +318,8 @@ def run_ui():
             martist.set_text("")
             mextra.set_text("")
             mbar.set_fraction(0)
+            mbar.set_visible(False)
+            mctl.set_visible(False)
             for b in mbtn.values():
                 b.set_sensitive(False)
             return True
@@ -324,6 +328,8 @@ def run_ui():
         mtitle.set_text(title or "Unknown")
         martist.set_text(artist)
         mbtn["play"].set_label("\uf04c" if status == "Playing" else "\uf04b")
+        mbar.set_visible(True)
+        mctl.set_visible(True)
         for b in mbtn.values():
             b.set_sensitive(True)
         try:
@@ -349,7 +355,7 @@ def run_ui():
     scroll = Gtk.ScrolledWindow()
     scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
     scroll.set_propagate_natural_height(True)
-    scroll.set_max_content_height(230)
+    scroll.set_max_content_height(200)
     listing = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
     scroll.add(listing)
     nbody.pack_start(scroll, True, True, 0)
@@ -489,10 +495,10 @@ def run_ui():
             listing.pack_start(item_card(rec), False, False, 0)
         listing.show_all()
         count.set_visible(bool(items))
-        h = 40 if not items else min(230, 98 * len(items) + 8 * (len(items) - 1))
+        h = 40 if not items else min(200, 98 * len(items) + 8 * (len(items) - 1))
         scroll.set_min_content_height(h)
         scroll.get_vadjustment().set_value(0)
-        GLib.idle_add(lambda: (panel.resize(290, 1), False)[1])
+        GLib.idle_add(lambda: (panel.resize(340, 1), False)[1])
 
     def on_dnd(btn):
         store.dnd = btn.get_active()
